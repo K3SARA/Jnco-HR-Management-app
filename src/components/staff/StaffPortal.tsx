@@ -32,6 +32,8 @@ import { StaffLeaveCalendar } from './StaffLeaveCalendar';
 
 interface StaffPortalProps {
   employee: Employee;
+  /** Today (YYYY-MM-DD) in the company timezone, from the server. */
+  today: string;
   attendance: AttendanceRecord[];
   tasks: ProjectTask[];
   leaveRequests: LeaveRequest[];
@@ -58,6 +60,7 @@ const TAB_META: Record<StaffTab, { title: string; subtitle: string }> = {
 
 export function StaffPortal({
   employee,
+  today,
   attendance,
   tasks,
   leaveRequests,
@@ -195,6 +198,7 @@ export function StaffPortal({
         <main className="page-content">
           {tab === 'home' && (
             <StaffHome
+              today={today || todayIso()}
               employee={employee}
               attendance={attendance}
               openTasks={openTasks}
@@ -204,7 +208,7 @@ export function StaffPortal({
               onNavigate={setTab}
             />
           )}
-          {tab === 'tasks' && <StaffTasks tasks={tasks} onUpdateTaskStatus={onUpdateTaskStatus} />}
+          {tab === 'tasks' && <StaffTasks today={today || todayIso()} tasks={tasks} onUpdateTaskStatus={onUpdateTaskStatus} />}
           {tab === 'leave' && (
             <StaffLeaveCalendar
               employee={employee}
@@ -225,6 +229,7 @@ export function StaffPortal({
 /* ---------------------------------- Home ---------------------------------- */
 
 interface StaffHomeProps {
+  today: string;
   employee: Employee;
   attendance: AttendanceRecord[];
   openTasks: number;
@@ -235,6 +240,7 @@ interface StaffHomeProps {
 }
 
 function StaffHome({
+  today,
   employee,
   attendance,
   openTasks,
@@ -243,7 +249,6 @@ function StaffHome({
   onCheckOut,
   onNavigate,
 }: StaffHomeProps) {
-  const today = todayIso();
   const todayRec = attendance.find((a) => a.date === today);
   const checkedIn = Boolean(todayRec?.checkInAt);
   const checkedOut = Boolean(todayRec?.checkOutAt);
@@ -402,15 +407,16 @@ function StaffHome({
 /* ---------------------------------- Tasks --------------------------------- */
 
 function StaffTasks({
+  today,
   tasks,
   onUpdateTaskStatus,
 }: {
+  today: string;
   tasks: ProjectTask[];
   onUpdateTaskStatus: (taskId: string, status: TaskStatus) => void;
 }) {
   const priorityBadge = (p: ProjectTask['priority']) =>
     p === 'High' ? 'badge-dark' : p === 'Medium' ? 'badge-navy' : 'badge-outline';
-  const today = todayIso();
 
   if (tasks.length === 0) {
     return (

@@ -40,9 +40,12 @@ export interface Employee {
   annualLeaveTotal: number;
   annualLeaveUsed: number;
   skills: string[];
-  /** Staff portal login. Portal access is enabled only when both are set. */
+  /** Staff portal username (null/undefined = no portal access). */
   username?: string;
+  /** Write-only: sent to the server to set a new password, never returned. */
   password?: string;
+  /** Returned by the server: true when the employee can sign in to the staff portal. */
+  hasPortalLogin?: boolean;
 }
 
 export type AttendanceStatus = 'Present' | 'Remote' | 'Late' | 'On Leave' | 'Absent';
@@ -121,14 +124,11 @@ export interface HRProfile {
   registeredAt: string;
 }
 
-export interface AdminAccount {
-  username: string;
-  password: string;
-}
-
 export type AuthSession =
-  | { role: 'admin' }
-  | { role: 'staff'; employeeId: string };
+  | { role: 'admin'; username: string }
+  | { role: 'staff'; employeeId: string; username: string };
+
+export type LoginMode = 'staff' | 'admin';
 
 export type StaffTab = 'home' | 'tasks' | 'leave' | 'payslips';
 
@@ -142,5 +142,10 @@ export interface HRState {
   activeHrId: string | null;
   clockedInSince: string | null;
   todayLoggedSeconds: number;
-  adminAccount: AdminAccount;
+}
+
+/** State as returned by GET /api/state (scoped to the signed-in user). */
+export interface ServerState extends HRState {
+  /** Today's date (YYYY-MM-DD) in the company's timezone. */
+  today: string;
 }

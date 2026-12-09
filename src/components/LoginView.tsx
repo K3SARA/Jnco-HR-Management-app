@@ -1,26 +1,19 @@
 import { useState } from 'react';
 import { Eye, EyeOff, LogIn, ShieldCheck, UserRound } from 'lucide-react';
-import { AdminAccount, AuthSession, Employee } from '../types';
-import { DEFAULT_ADMIN_ACCOUNT } from '../data/seedData';
+import { LoginMode } from '../types';
 
 interface LoginViewProps {
-  employees: Employee[];
-  adminAccount: AdminAccount;
-  onLogin: (session: AuthSession) => void;
+  /** Resolves to an error message, or null on success. */
+  onLogin: (mode: LoginMode, username: string, password: string) => Promise<string | null>;
 }
 
-type LoginMode = 'staff' | 'admin';
-
-export function LoginView({ employees, adminAccount, onLogin }: LoginViewProps) {
+export function LoginView({ onLogin }: LoginViewProps) {
   const [mode, setMode] = useState<LoginMode>('staff');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-
-  const usingDefaultAdmin =
-    adminAccount.username === DEFAULT_ADMIN_ACCOUNT.username &&
-    adminAccount.password === DEFAULT_ADMIN_ACCOUNT.password;
+  const [submitting, setSubmitting] = useState(false);
 
   const switchMode = (next: LoginMode) => {
     setMode(next);
@@ -28,31 +21,17 @@ export function LoginView({ employees, adminAccount, onLogin }: LoginViewProps) 
     setPassword('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const user = username.trim().toLowerCase();
     if (!user || !password) {
       setError('Enter your username and password.');
       return;
     }
-
-    if (mode === 'admin') {
-      if (user === adminAccount.username.toLowerCase() && password === adminAccount.password) {
-        onLogin({ role: 'admin' });
-        return;
-      }
-      setError('Invalid HR admin username or password.');
-      return;
-    }
-
-    const staff = employees.find(
-      (emp) => emp.username && emp.password && emp.username.toLowerCase() === user
-    );
-    if (!staff || staff.password !== password) {
-      setError('Invalid username or password. Contact HR if you need portal access.');
-      return;
-    }
-    onLogin({ role: 'staff', employeeId: staff.id });
+    setSubmitting(true);
+    const message = await onLogin(mode, user, password);
+    setSubmitting(false);
+    if (message) setError(message);
   };
 
   return (
@@ -143,17 +122,11 @@ export function LoginView({ employees, adminAccount, onLogin }: LoginViewProps) 
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary login-submit">
-              <LogIn size={16} /> Sign in
+            <button type="submit" className="btn btn-primary login-submit" disabled={submitting}>
+              <LogIn size={16} /> {submitting ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
 
-          {mode === 'admin' && usingDefaultAdmin && (
-            <p className="login-hint">
-              Default HR login: <span className="mono">admin</span> / <span className="mono">admin123</span>.
-              Change it under Company &amp; Settings.
-            </p>
-          )}
           {mode === 'staff' && (
             <p className="login-hint">Your login is created by HR when your staff profile is set up.</p>
           )}

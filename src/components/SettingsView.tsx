@@ -1,34 +1,39 @@
 import { useState } from 'react';
 import { Download, ExternalLink, KeyRound, RotateCcw } from 'lucide-react';
-import { AdminAccount, Employee, HRState } from '../types';
+import { Employee, HRState } from '../types';
 import { COMPANY_INFO } from '../data/seedData';
+
+interface AdminAccountInput {
+  username: string;
+  currentPassword: string;
+  newPassword: string;
+}
 
 interface SettingsViewProps {
   state: HRState;
   employees: Employee[];
+  adminUsername: string;
   onResetDemoData: () => void;
-  onUpdateAdminAccount: (account: AdminAccount) => void;
+  /** Resolves to an error message, or null on success. */
+  onUpdateAdminAccount: (input: AdminAccountInput) => Promise<string | null>;
 }
 
 function AdminLoginPanel({
-  account,
+  currentUsername,
   onSave,
 }: {
-  account: AdminAccount;
-  onSave: (account: AdminAccount) => void;
+  currentUsername: string;
+  onSave: (input: AdminAccountInput) => Promise<string | null>;
 }) {
-  const [username, setUsername] = useState(account.username);
+  const [username, setUsername] = useState(currentUsername);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const user = username.trim().toLowerCase();
-    if (currentPassword !== account.password) {
-      setMessage({ kind: 'error', text: 'Current password is incorrect.' });
-      return;
-    }
     if (!/^[a-z0-9._-]{3,}$/.test(user)) {
       setMessage({ kind: 'error', text: 'Username must be at least 3 characters (letters, numbers, . _ -).' });
       return;
@@ -37,7 +42,13 @@ function AdminLoginPanel({
       setMessage({ kind: 'error', text: 'New password must be at least 6 characters.' });
       return;
     }
-    onSave({ username: user, password: newPassword || account.password });
+    setSaving(true);
+    const error = await onSave({ username: user, currentPassword, newPassword });
+    setSaving(false);
+    if (error) {
+      setMessage({ kind: 'error', text: error });
+      return;
+    }
     setCurrentPassword('');
     setNewPassword('');
     setMessage({ kind: 'ok', text: 'HR admin login updated.' });
@@ -83,8 +94,8 @@ function AdminLoginPanel({
         </div>
         {message && <div className={message.kind === 'ok' ? 'form-success' : 'login-error'}>{message.text}</div>}
         <div>
-          <button type="submit" className="btn btn-primary">
-            Save Login
+          <button type="submit" className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save Login'}
           </button>
         </div>
       </form>
@@ -92,7 +103,13 @@ function AdminLoginPanel({
   );
 }
 
-export function SettingsView({ state, employees, onResetDemoData, onUpdateAdminAccount }: SettingsViewProps) {
+export function SettingsView({
+  state,
+  employees,
+  adminUsername,
+  onResetDemoData,
+  onUpdateAdminAccount,
+}: SettingsViewProps) {
   const handleBackupJson = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -175,7 +192,7 @@ export function SettingsView({ state, employees, onResetDemoData, onUpdateAdminA
         <div className="panel-header">
           <div className="panel-title-wrap">
             <h2>HR Policies &amp; Data Controls</h2>
-            <p>Local workspace persistence &amp; backup tools</p>
+            <p>Cloud database backup &amp; reset tools</p>
           </div>
         </div>
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -208,13 +225,13 @@ export function SettingsView({ state, employees, onResetDemoData, onUpdateAdminA
               <Download size={15} /> Export Workspace JSON
             </button>
             <button type="button" className="btn btn-outline" onClick={onResetDemoData}>
-              <RotateCcw size={15} /> Reset Workspace
+              <RotateCcw size={15} /> Reset to Demo Data
             </button>
           </div>
         </div>
       </section>
 
-      <AdminLoginPanel account={state.adminAccount} onSave={onUpdateAdminAccount} />
+      <AdminLoginPanel currentUsername={adminUsername} onSave={onUpdateAdminAccount} />
     </div>
   );
 }

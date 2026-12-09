@@ -26,8 +26,9 @@ interface EmployeesViewProps {
   employees: Employee[];
   globalSearch: string;
   currency: CurrencyCode;
-  onAddEmployee: (emp: Omit<Employee, 'id' | 'empCode'>) => void;
-  onUpdateEmployee: (emp: Employee) => void;
+  /** Resolve to an error message, or null on success. */
+  onAddEmployee: (emp: Omit<Employee, 'id' | 'empCode'>) => Promise<string | null>;
+  onUpdateEmployee: (emp: Employee) => Promise<string | null>;
   onDeleteEmployee: (id: string) => void;
   showAddModalSignal: number;
 }
@@ -81,6 +82,7 @@ export function EmployeesView({
   const [lastSignal, setLastSignal] = useState(showAddModalSignal);
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   if (showAddModalSignal !== lastSignal) {
     setLastSignal(showAddModalSignal);
@@ -117,25 +119,31 @@ export function EmployeesView({
   const openEditModal = (emp: Employee) => {
     setEditingId(emp.id);
     const { id: _id, empCode: _code, ...rest } = emp;
-    setForm({ ...rest, username: rest.username ?? '', password: rest.password ?? '' });
+    const { hasPortalLogin: _hasLogin, ...editable } = rest;
+    setForm({ ...editable, username: editable.username ?? '', password: '' });
     setSkillsText(emp.skills.join(', '));
     setFormError('');
     setShowPassword(false);
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!form.name.trim() || !form.role.trim() || !form.email.trim()) return;
     const parsedSkills = skillsText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    // Staff portal credentials: both blank = no portal access.
+    // Staff portal credentials: username blank = no portal access.
+    // When editing someone who already has a login, a blank password keeps the current one.
     const username = (form.username ?? '').trim().toLowerCase();
     const password = form.password ?? '';
-    if (username && !password) {
+    const existingLogin = editingId
+      ? Boolean(employees.find((emp) => emp.id === editingId)?.hasPortalLogin)
+      : false;
+    if (username && !password && !existingLogin) {
       setFormError('Set a password for this login, or clear the username to disable portal access.');
       return;
     }
@@ -158,8 +166,10 @@ export function EmployeesView({
       setFormError(`Username "${username}" is already used by another staff member.`);
       return;
     }
-    const credentials = username ? { username, password } : { username: undefined, password: undefined };
+    const credentials = { username, password };
 
+    setSaving(true);
+    let error: string | null = null;
     if (editingId) {
       const existing = employees.find((item) => item.id === editingId);
       if (existing) {
@@ -169,17 +179,22 @@ export function EmployeesView({
           ...credentials,
           skills: parsedSkills,
         };
-        onUpdateEmployee(updated);
-        if (selectedEmployee?.id === editingId) {
-          setSelectedEmployee(updated);
+        error = await onUpdateEmployee(updated);
+        if (!error && selectedEmployee?.id === editingId) {
+          setSelectedEmployee({ ...updated, password: undefined, hasPortalLogin: Boolean(username) });
         }
       }
     } else {
-      onAddEmployee({
+      error = await onAddEmployee({
         ...form,
         ...credentials,
         skills: parsedSkills,
       });
+    }
+    setSaving(false);
+    if (error) {
+      setFormError(error);
+      return;
     }
     setModalOpen(false);
   };
@@ -299,7 +314,7 @@ export function EmployeesView({
                         <span className={`badge ${statusBadgeClass(emp.status)}`}>{emp.status}</span>
                       </td>
                       <td>
-                        {emp.username && emp.password ? (
+                        {emp.hasPortalLogin ? (
                           <span className="badge badge-navy mono">{emp.username}</span>
                         ) : (
                           <span className="badge badge-muted">Not set</span>
@@ -453,7 +468,7 @@ export function EmployeesView({
                 </div>
                 <div style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)', gridColumn: '1 / -1' }}>
                   <span className="meta-label">Staff Portal Login</span>
-                  {selectedEmployee.username && selectedEmployee.password ? (
+                  {selectedEmployee.hasPortalLogin ? (
                     <strong className="mono">{selectedEmployee.username}</strong>
                   ) : (
                     <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
@@ -672,7 +687,11 @@ export function EmployeesView({
                             setForm({ ...form, password: e.target.value });
                             setFormError('');
                           }}
-                          placeholder="Min. 6 characters"
+                          placeholder={
+                            editingId && employees.find((emp) => emp.id === editingId)?.hasPortalLogin
+                              ? 'Leave blank to keep current'
+                              : 'Min. 6 characters'
+                          }
                         />
                         <button
                           type="button"
@@ -697,8 +716,8 @@ export function EmployeesView({
                 <button type="button" className="btn btn-outline" onClick={() => setModalOpen(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  {editingId ? 'Save Changes' : 'Create Employee'}
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Create Employee'}
                 </button>
               </div>
             </form>

@@ -1,21 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AdminAccount,
-  AttendanceRecord,
   AttendanceStatus,
   AuthSession,
   CurrencyCode,
   Employee,
   HRProfile,
-  HRState,
   LeaveRequest,
+  LoginMode,
   NavTab,
   ProjectTask,
+  ServerState,
   TaskStatus,
   ThemeMode,
 } from './types';
-import { COMPANY_INFO, DEFAULT_ADMIN_ACCOUNT, INITIAL_HR_STATE } from './data/seedData';
-import { formatWorkHours, toHHMM, todayIso } from './utils/formatters';
+import { INITIAL_HR_STATE } from './data/seedData';
+import { api, ApiError, getToken, setToken, subscribeToChanges } from './api';
 import { LoginView } from './components/LoginView';
 import { StaffPortal } from './components/staff/StaffPortal';
 import { Sidebar } from './components/Sidebar';
@@ -29,94 +28,39 @@ import { TasksView } from './components/TasksView';
 import { HRRegisterView } from './components/HRRegisterView';
 import { SettingsView } from './components/SettingsView';
 
-const STORAGE_KEY = 'jnco_hr_state_v2';
 const THEME_KEY = 'jnco_hr_theme_v1';
 const CURRENCY_KEY = 'jnco_hr_currency_v1';
-/** Per-tab session, so HR and a staff member can be signed in side by side. */
-const SESSION_KEY = 'jnco_hr_session_v1';
 
-/** Late if checking in after this time (HH:MM, 24h). */
-const LATE_AFTER = '09:00';
+const EMPTY_STATE: ServerState = {
+  ...INITIAL_HR_STATE,
+  employees: [],
+  attendance: [],
+  leaveRequests: [],
+  payroll: [],
+  tasks: [],
+  hrProfiles: [],
+  today: '',
+};
 
-function parseState(raw: string | null): HRState | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<HRState>;
-    if (!Array.isArray(parsed.employees)) return null;
-    return {
-      ...INITIAL_HR_STATE,
-      ...parsed,
-      hrProfiles: Array.isArray(parsed.hrProfiles) ? parsed.hrProfiles : [],
-      activeHrId: parsed.activeHrId ?? null,
-      adminAccount: parsed.adminAccount?.username ? parsed.adminAccount : { ...DEFAULT_ADMIN_ACCOUNT },
-    };
-  } catch {
-    return null;
-  }
-}
-
-function loadInitialState(): HRState {
-  return parseState(localStorage.getItem(STORAGE_KEY)) ?? INITIAL_HR_STATE;
-}
-
-function loadSession(): AuthSession | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as AuthSession;
-    if (parsed.role === 'admin') return parsed;
-    if (parsed.role === 'staff' && typeof parsed.employeeId === 'string') return parsed;
-    return null;
-  } catch {
-    return null;
-  }
-}
+type EmployeeInput = Omit<Employee, 'id' | 'empCode'>;
 
 export function App() {
-  const [state, setState] = useState<HRState>(loadInitialState);
-  const [session, setSession] = useState<AuthSession | null>(loadSession);
-  const lastSerialized = useRef<string | null>(null);
+  const [state, setState] = useState<ServerState>(EMPTY_STATE);
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [booting, setBooting] = useState(() => Boolean(getToken()));
+  const [toast, setToast] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [globalSearch, setGlobalSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [addEmployeeSignal, setAddEmployeeSignal] = useState(0);
 
-  const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem(THEME_KEY);
-    return saved === 'dark' ? 'dark' : 'light';
-  });
-
-  const [currency, setCurrency] = useState<CurrencyCode>(() => {
-    const saved = localStorage.getItem(CURRENCY_KEY);
-    return saved === 'USD' ? 'USD' : 'LKR';
-  });
-
-  useEffect(() => {
-    const serialized = JSON.stringify(state);
-    if (serialized === lastSerialized.current) return;
-    lastSerialized.current = serialized;
-    localStorage.setItem(STORAGE_KEY, serialized);
-  }, [state]);
-
-  // Live sync: any change saved by another tab/window (e.g. a staff member
-  // updating a task or checking in) is pulled into this one immediately.
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== STORAGE_KEY || e.newValue === null) return;
-      if (e.newValue === lastSerialized.current) return;
-      const next = parseState(e.newValue);
-      if (!next) return;
-      lastSerialized.current = e.newValue;
-      setState(next);
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
-  useEffect(() => {
-    if (session) sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    else sessionStorage.removeItem(SESSION_KEY);
-  }, [session]);
+  const [theme, setTheme] = useState<ThemeMode>(() =>
+    localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'
+  );
+  const [currency, setCurrency] = useState<CurrencyCode>(() =>
+    localStorage.getItem(CURRENCY_KEY) === 'USD' ? 'USD' : 'LKR'
+  );
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -127,422 +71,238 @@ export function App() {
     localStorage.setItem(CURRENCY_KEY, currency);
   }, [currency]);
 
-  const handleAddEmployee = (empInput: Omit<Employee, 'id' | 'empCode'>) => {
-    const nextNum = state.employees.length + 1;
-    const newId = `emp-${Date.now()}`;
-    const empCode = `JN-${String(nextNum).padStart(3, '0')}`;
-    const newEmployee: Employee = { ...empInput, id: newId, empCode };
-    const netPayLkr = Math.max(0, newEmployee.baseSalaryLkr + newEmployee.allowancesLkr - newEmployee.deductionsLkr);
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
 
-    setState((prev) => ({
-      ...prev,
-      employees: [newEmployee, ...prev.employees],
-      attendance: [
-        {
-          id: `att-${Date.now()}`,
-          employeeId: newId,
-          date: COMPANY_INFO.todayDate,
-          checkIn: newEmployee.status === 'On Leave' ? '—' : '09:00',
-          checkOut: '—',
-          workHours: newEmployee.status === 'On Leave' ? '0h 00m' : '8h 00m',
-          status:
-            newEmployee.status === 'Remote'
-              ? 'Remote'
-              : newEmployee.status === 'On Leave'
-              ? 'On Leave'
-              : 'Present',
-          notes: 'New onboarding record',
-        },
-        ...prev.attendance,
-      ],
-      payroll: [
-        {
-          id: `pay-${Date.now()}`,
-          employeeId: newId,
-          month: COMPANY_INFO.currentPayrollMonth,
-          baseSalaryLkr: newEmployee.baseSalaryLkr,
-          allowancesLkr: newEmployee.allowancesLkr,
-          deductionsLkr: newEmployee.deductionsLkr,
-          netPayLkr,
-          status: 'Pending',
-        },
-        ...prev.payroll,
-      ],
-    }));
+  const signOut = useCallback(() => {
+    setToken(null);
+    setSession(null);
+    setState(EMPTY_STATE);
+    setActiveTab('overview');
+  }, []);
+
+  /* --------------------------- Loading & live sync -------------------------- */
+
+  // Only the latest refresh may write state (avoids an older response overwriting a newer one).
+  const refreshSeq = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
+    try {
+      const [me, next] = await Promise.all([api.me(), api.state()]);
+      if (seq !== refreshSeq.current) return;
+      setSession(me.session);
+      setState(next);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        signOut();
+        setToast('You have been signed out. Please sign in again.');
+      } else if (err instanceof ApiError) {
+        setToast(err.message);
+      }
+    } finally {
+      setBooting(false);
+    }
+  }, [signOut]);
+
+  // Restore a saved login on first load.
+  useEffect(() => {
+    if (getToken()) void refresh();
+  }, [refresh]);
+
+  // Live updates from the server while signed in.
+  const signedIn = session !== null;
+  useEffect(() => {
+    if (!signedIn) return;
+    return subscribeToChanges(() => void refresh());
+  }, [signedIn, refresh]);
+
+  /** Run an API mutation, then refresh. Errors are shown as a toast; returns the error message. */
+  const run = useCallback(
+    async (action: () => Promise<unknown>): Promise<string | null> => {
+      try {
+        await action();
+        await refresh();
+        return null;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Something went wrong.';
+        if (err instanceof ApiError && err.status === 401) signOut();
+        setToast(message);
+        await refresh();
+        return message;
+      }
+    },
+    [refresh, signOut]
+  );
+
+  /* --------------------------------- Auth ---------------------------------- */
+
+  const handleLogin = async (mode: LoginMode, username: string, password: string): Promise<string | null> => {
+    try {
+      const result = await api.login(mode, username, password);
+      setToken(result.token);
+      setSession(result.session);
+      setActiveTab('overview');
+      await refresh();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Sign in failed.';
+    }
   };
 
-  const handleUpdateEmployee = (updated: Employee) => {
-    setState((prev) => ({
-      ...prev,
-      employees: prev.employees.map((e) => (e.id === updated.id ? updated : e)),
-      payroll: prev.payroll.map((p) =>
-        p.employeeId === updated.id
-          ? {
-              ...p,
-              baseSalaryLkr: updated.baseSalaryLkr,
-              allowancesLkr: updated.allowancesLkr,
-              deductionsLkr: updated.deductionsLkr,
-              netPayLkr: Math.max(0, updated.baseSalaryLkr + updated.allowancesLkr - updated.deductionsLkr),
-            }
-          : p
-      ),
-    }));
+  /* ------------------------------- HR handlers ------------------------------ */
+
+  /** Form-level save: returns an error message for the form instead of a toast. */
+  const saveEmployee = async (action: () => Promise<unknown>): Promise<string | null> => {
+    try {
+      await action();
+      await refresh();
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) signOut();
+      return err instanceof Error ? err.message : 'Could not save employee.';
+    }
   };
+
+  const handleAddEmployee = (emp: EmployeeInput) => saveEmployee(() => api.post('/employees', emp));
+  const handleUpdateEmployee = (emp: Employee) => saveEmployee(() => api.put(`/employees/${emp.id}`, emp));
 
   const handleDeleteEmployee = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      employees: prev.employees.filter((e) => e.id !== id),
-      attendance: prev.attendance.filter((a) => a.employeeId !== id),
-      leaveRequests: prev.leaveRequests.filter((l) => l.employeeId !== id),
-      payroll: prev.payroll.filter((p) => p.employeeId !== id),
-    }));
+    const emp = state.employees.find((e) => e.id === id);
+    if (!window.confirm(`Delete ${emp?.name ?? 'this employee'}? Their attendance, leave and payroll records are deleted too.`)) {
+      return;
+    }
+    void run(() => api.del(`/employees/${id}`));
   };
 
-  const handleClockToggle = () => {
-    setState((prev) => {
-      if (!prev.clockedInSince) {
-        return { ...prev, clockedInSince: new Date().toISOString() };
-      }
-      const elapsed = Math.max(
-        0,
-        Math.floor((Date.now() - new Date(prev.clockedInSince).getTime()) / 1000)
-      );
-      return {
-        ...prev,
-        clockedInSince: null,
-        todayLoggedSeconds: prev.todayLoggedSeconds + elapsed,
-      };
-    });
-  };
+  const handleClockToggle = () => void run(() => api.post('/hr-clock/toggle'));
 
-  const handleUpdateAttendanceStatus = (recordId: string, status: AttendanceStatus) => {
-    setState((prev) => ({
-      ...prev,
-      attendance: prev.attendance.map((rec) =>
-        rec.id === recordId ? { ...rec, status } : rec
-      ),
-    }));
-  };
+  const handleUpdateAttendanceStatus = (recordId: string, status: AttendanceStatus) =>
+    void run(() => api.patch(`/attendance/${recordId}`, { status }));
 
-  const handleDecideLeave = (id: string, status: 'Approved' | 'Rejected') => {
-    setState((prev) => {
-      const target = prev.leaveRequests.find((l) => l.id === id);
-      const shouldIncrement = target && target.status === 'Pending' && status === 'Approved';
-      return {
-        ...prev,
-        leaveRequests: prev.leaveRequests.map((l) => (l.id === id ? { ...l, status } : l)),
-        employees: shouldIncrement
-          ? prev.employees.map((e) =>
-              e.id === target.employeeId
-                ? {
-                    ...e,
-                    annualLeaveUsed:
-                      target.type === 'Remote Work' ? e.annualLeaveUsed : e.annualLeaveUsed + target.days,
-                  }
-                : e
-            )
-          : prev.employees,
-      };
-    });
-  };
+  const handleDecideLeave = (id: string, status: 'Approved' | 'Rejected') =>
+    void run(() => api.post(`/leave/${id}/decision`, { status }));
 
-  const handleCreateLeave = (req: Omit<LeaveRequest, 'id' | 'status' | 'submittedAt'>) => {
-    const newReq: LeaveRequest = {
-      ...req,
-      id: `lv-${Date.now()}`,
-      status: 'Pending',
-      submittedAt: todayIso(),
-    };
-    setState((prev) => ({
-      ...prev,
-      leaveRequests: [newReq, ...prev.leaveRequests],
-    }));
-  };
+  const handleCreateLeave = (req: Omit<LeaveRequest, 'id' | 'status' | 'submittedAt'>) =>
+    void run(() => api.post('/leave', req));
 
-  const handleMarkPayrollPaid = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      payroll: prev.payroll.map((p) =>
-        p.id === id ? { ...p, status: 'Paid', paidDate: COMPANY_INFO.todayDate } : p
-      ),
-    }));
-  };
+  const handleMarkPayrollPaid = (id: string) => void run(() => api.post(`/payroll/${id}/paid`));
+  const handleRunAllPendingPayroll = () => void run(() => api.post('/payroll/pay-all'));
+  const handleReleasePayslip = (id: string, released: boolean) =>
+    void run(() => api.post(`/payroll/${id}/release`, { released }));
+  const handleReleaseAllPayslips = () => void run(() => api.post('/payroll/release-all'));
 
-  const handleRunAllPendingPayroll = () => {
-    setState((prev) => ({
-      ...prev,
-      payroll: prev.payroll.map((p) =>
-        p.status !== 'Paid' ? { ...p, status: 'Paid', paidDate: COMPANY_INFO.todayDate } : p
-      ),
-    }));
-  };
-
-  const handleAddTask = (task: Omit<ProjectTask, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      tasks: [{ ...task, id: `tsk-${Date.now()}` }, ...prev.tasks],
-    }));
-  };
-
+  const handleAddTask = (task: Omit<ProjectTask, 'id'>) => void run(() => api.post('/tasks', task));
   const handleMoveTaskStatus = (taskId: string, status: TaskStatus) => {
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, status } : t)),
-    }));
-  };
-
-  const handleResetDemoData = () => {
-    // Keep the current HR admin login so a reset never locks HR out.
-    setState((prev) => ({ ...INITIAL_HR_STATE, adminAccount: prev.adminAccount }));
-  };
-
-  const handleUpdateAdminAccount = (account: AdminAccount) => {
-    setState((prev) => ({ ...prev, adminAccount: account }));
-  };
-
-  const handleReleasePayslip = (id: string, released: boolean) => {
-    setState((prev) => ({
-      ...prev,
-      payroll: prev.payroll.map((p) =>
-        p.id === id ? { ...p, releasedAt: released ? todayIso() : undefined } : p
-      ),
-    }));
-  };
-
-  const handleReleaseAllPayslips = () => {
-    const today = todayIso();
-    setState((prev) => ({
-      ...prev,
-      payroll: prev.payroll.map((p) => (p.releasedAt ? p : { ...p, releasedAt: today })),
-    }));
-  };
-
-  /* ------------------------------ Staff actions ----------------------------- */
-
-  const handleStaffCheckIn = (employeeId: string) => {
-    setState((prev) => {
-      const emp = prev.employees.find((e) => e.id === employeeId);
-      if (!emp) return prev;
-      const now = new Date();
-      const today = todayIso();
-      const existing = prev.attendance.find((a) => a.employeeId === employeeId && a.date === today);
-      if (existing?.checkInAt) return prev; // already checked in today
-
-      const checkIn = toHHMM(now);
-      const status: AttendanceStatus =
-        emp.status === 'Remote' ? 'Remote' : checkIn > LATE_AFTER ? 'Late' : 'Present';
-      const record: AttendanceRecord = {
-        id: existing?.id ?? `att-${now.getTime()}`,
-        employeeId,
-        date: today,
-        checkIn,
-        checkOut: '—',
-        workHours: '0h 00m',
-        status,
-        notes: 'Staff portal check-in',
-        checkInAt: now.toISOString(),
-      };
-      return {
-        ...prev,
-        attendance: existing
-          ? prev.attendance.map((a) => (a.id === existing.id ? record : a))
-          : [record, ...prev.attendance],
-      };
-    });
-  };
-
-  const handleStaffCheckOut = (employeeId: string) => {
-    setState((prev) => {
-      const today = todayIso();
-      const now = new Date();
-      return {
-        ...prev,
-        attendance: prev.attendance.map((a) => {
-          if (a.employeeId !== employeeId || a.date !== today || !a.checkInAt || a.checkOutAt) return a;
-          const seconds = Math.max(0, Math.floor((now.getTime() - new Date(a.checkInAt).getTime()) / 1000));
-          return {
-            ...a,
-            checkOut: toHHMM(now),
-            checkOutAt: now.toISOString(),
-            workHours: formatWorkHours(seconds),
-          };
-        }),
-      };
-    });
-  };
-
-  const handleWithdrawLeave = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      leaveRequests: prev.leaveRequests.filter((l) => !(l.id === id && l.status === 'Pending')),
-    }));
-  };
-
-  const handleLogout = () => {
-    setSession(null);
-    setActiveTab('overview');
+    // Optimistic update so the board feels instant; the refresh confirms it.
+    setState((prev) => ({ ...prev, tasks: prev.tasks.map((t) => (t.id === taskId ? { ...t, status } : t)) }));
+    void run(() => api.patch(`/tasks/${taskId}/status`, { status }));
   };
 
   const handleRegisterHr = (
     input: Omit<HRProfile, 'id' | 'hrCode' | 'registeredAt'>,
     options: { setAsActive: boolean; alsoAddEmployee: boolean }
-  ) => {
-    const now = Date.now();
-    const hrCode = `HR-${String(state.hrProfiles.length + 1).padStart(3, '0')}`;
-    const newHr: HRProfile = {
-      ...input,
-      id: `hr-${now}`,
-      hrCode,
-      registeredAt: COMPANY_INFO.todayDate,
-    };
+  ) => void run(() => api.post('/hr-profiles', { ...input, options }));
+  const handleUpdateHr = (updated: HRProfile) => void run(() => api.put(`/hr-profiles/${updated.id}`, updated));
+  const handleDeleteHr = (id: string) => void run(() => api.del(`/hr-profiles/${id}`));
+  const handleSetActiveHr = (id: string) => void run(() => api.post(`/hr-profiles/${id}/activate`));
 
-    setState((prev) => {
-      let nextEmployees = prev.employees;
-      let nextAttendance = prev.attendance;
-      let nextPayroll = prev.payroll;
-
-      if (options.alsoAddEmployee) {
-        const empId = `emp-${now}`;
-        const empCode = `JN-${String(prev.employees.length + 1).padStart(3, '0')}`;
-        const newEmp: Employee = {
-          id: empId,
-          empCode,
-          name: newHr.name,
-          email: newHr.email,
-          phone: newHr.phone,
-          role: newHr.role,
-          department: 'Operations & HR',
-          status: 'Active',
-          employmentType: 'Full-Time',
-          joinDate: COMPANY_INFO.todayDate,
-          location: newHr.location,
-          manager: 'Board / Executive',
-          baseSalaryLkr: 220000,
-          allowancesLkr: 25000,
-          deductionsLkr: 14000,
-          annualLeaveTotal: 21,
-          annualLeaveUsed: 0,
-          skills: ['HR Operations', 'People Management'],
-        };
-        nextEmployees = [newEmp, ...prev.employees];
-        nextAttendance = [
-          {
-            id: `att-${now}`,
-            employeeId: empId,
-            date: COMPANY_INFO.todayDate,
-            checkIn: '08:45',
-            checkOut: '—',
-            workHours: '8h 00m',
-            status: 'Present',
-            notes: 'HR onboarding',
-          },
-          ...prev.attendance,
-        ];
-        nextPayroll = [
-          {
-            id: `pay-${now}`,
-            employeeId: empId,
-            month: COMPANY_INFO.currentPayrollMonth,
-            baseSalaryLkr: newEmp.baseSalaryLkr,
-            allowancesLkr: newEmp.allowancesLkr,
-            deductionsLkr: newEmp.deductionsLkr,
-            netPayLkr: newEmp.baseSalaryLkr + newEmp.allowancesLkr - newEmp.deductionsLkr,
-            status: 'Pending',
-          },
-          ...prev.payroll,
-        ];
-      }
-
-      return {
-        ...prev,
-        hrProfiles: [newHr, ...prev.hrProfiles],
-        activeHrId: options.setAsActive ? newHr.id : prev.activeHrId,
-        employees: nextEmployees,
-        attendance: nextAttendance,
-        payroll: nextPayroll,
-      };
-    });
+  const handleResetDemoData = () => {
+    if (
+      !window.confirm(
+        'Reset the workspace? This permanently deletes ALL employees, attendance, leave, payroll, tasks and staff logins, and restores the demo data. The HR admin login is kept.'
+      )
+    ) {
+      return;
+    }
+    void run(() => api.post('/reset'));
   };
 
-  const handleUpdateHr = (updated: HRProfile) => {
-    setState((prev) => ({
-      ...prev,
-      hrProfiles: prev.hrProfiles.map((h) => (h.id === updated.id ? updated : h)),
-    }));
+  const handleUpdateAdminAccount = async (input: {
+    username: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<string | null> => {
+    try {
+      const result = await api.put<{ ok: true; token?: string }>('/admin-account', input);
+      if (result.token) setToken(result.token);
+      await refresh();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not update the login.';
+    }
   };
 
-  const handleDeleteHr = (id: string) => {
-    setState((prev) => {
-      const remaining = prev.hrProfiles.filter((h) => h.id !== id);
-      return {
-        ...prev,
-        hrProfiles: remaining,
-        activeHrId: prev.activeHrId === id ? (remaining[0]?.id ?? null) : prev.activeHrId,
-      };
-    });
-  };
+  /* ------------------------------ Staff handlers ---------------------------- */
 
-  const handleSetActiveHr = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      activeHrId: id,
-    }));
-  };
+  const handleStaffCheckIn = () => void run(() => api.post('/attendance/check-in'));
+  const handleStaffCheckOut = () => void run(() => api.post('/attendance/check-out'));
+  const handleWithdrawLeave = (id: string) => void run(() => api.del(`/leave/${id}`));
+
+  /* --------------------------------- Render --------------------------------- */
+
+  const toastEl = toast && (
+    <div className="toast" role="alert" onClick={() => setToast(null)}>
+      {toast}
+    </div>
+  );
+
+  if (booting) {
+    return (
+      <div className="login-screen">
+        <div className="boot-spinner" aria-label="Loading" />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <LoginView onLogin={handleLogin} />
+        {toastEl}
+      </>
+    );
+  }
+
+  if (session.role === 'staff') {
+    const staffEmployee = state.employees.find((e) => e.id === session.employeeId);
+    if (!staffEmployee) {
+      return (
+        <div className="login-screen">
+          <div className="boot-spinner" aria-label="Loading" />
+        </div>
+      );
+    }
+    return (
+      <>
+        <StaffPortal
+          employee={staffEmployee}
+          today={state.today}
+          attendance={state.attendance}
+          tasks={state.tasks}
+          leaveRequests={state.leaveRequests}
+          payroll={state.payroll}
+          currency={currency}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onCheckIn={handleStaffCheckIn}
+          onCheckOut={handleStaffCheckOut}
+          onUpdateTaskStatus={handleMoveTaskStatus}
+          onCreateLeave={handleCreateLeave}
+          onWithdrawLeave={handleWithdrawLeave}
+          onLogout={signOut}
+        />
+        {toastEl}
+      </>
+    );
+  }
 
   const pendingLeavesCount = state.leaveRequests.filter((l) => l.status === 'Pending').length;
   const openTasksCount = state.tasks.filter((t) => t.status !== 'Done').length;
   const activeHr = state.hrProfiles.find((h) => h.id === state.activeHrId) ?? null;
-
-  // A staff session stays valid only while the employee exists and still has a login.
-  const staffEmployee =
-    session?.role === 'staff'
-      ? state.employees.find((e) => e.id === session.employeeId && e.username && e.password) ?? null
-      : null;
-
-  if (!session || (session.role === 'staff' && !staffEmployee)) {
-    return (
-      <LoginView
-        employees={state.employees}
-        adminAccount={state.adminAccount}
-        onLogin={(s) => {
-          setSession(s);
-          setActiveTab('overview');
-        }}
-      />
-    );
-  }
-
-  if (session.role === 'staff' && staffEmployee) {
-    const empId = staffEmployee.id;
-    return (
-      <StaffPortal
-        employee={staffEmployee}
-        attendance={state.attendance.filter((a) => a.employeeId === empId)}
-        tasks={state.tasks.filter((t) => t.assigneeId === empId)}
-        leaveRequests={state.leaveRequests.filter((l) => l.employeeId === empId)}
-        payroll={state.payroll.filter((p) => p.employeeId === empId)}
-        currency={currency}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-        onCheckIn={() => handleStaffCheckIn(empId)}
-        onCheckOut={() => handleStaffCheckOut(empId)}
-        onUpdateTaskStatus={(taskId, status) => {
-          // Staff may only move their own tasks.
-          if (state.tasks.some((t) => t.id === taskId && t.assigneeId === empId)) {
-            handleMoveTaskStatus(taskId, status);
-          }
-        }}
-        onCreateLeave={(req) => handleCreateLeave({ ...req, employeeId: empId })}
-        onWithdrawLeave={(id) => {
-          if (state.leaveRequests.some((l) => l.id === id && l.employeeId === empId)) {
-            handleWithdrawLeave(id);
-          }
-        }}
-        onLogout={handleLogout}
-      />
-    );
-  }
 
   return (
     <div className="app-shell">
@@ -568,7 +328,7 @@ export function App() {
           onOpenMobileMenu={() => setMobileOpen(true)}
           activeHr={activeHr}
           onNavigate={setActiveTab}
-          onLogout={handleLogout}
+          onLogout={signOut}
         />
 
         <main className="page-content">
@@ -659,12 +419,14 @@ export function App() {
             <SettingsView
               state={state}
               employees={state.employees}
+              adminUsername={session.username}
               onResetDemoData={handleResetDemoData}
               onUpdateAdminAccount={handleUpdateAdminAccount}
             />
           )}
         </main>
       </div>
+      {toastEl}
     </div>
   );
 }

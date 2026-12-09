@@ -12,9 +12,6 @@ export const COMPANY_INFO = {
   todayDate: '2026-12-07',
 };
 
-/** Default HR admin login — change it from Company & Settings. */
-export const DEFAULT_ADMIN_ACCOUNT = { username: 'admin', password: 'admin123' };
-
 export const INITIAL_HR_STATE: HRState = {
   employees: [
     {
@@ -356,5 +353,4 @@ export const INITIAL_HR_STATE: HRState = {
   activeHrId: null,
   clockedInSince: null,
   todayLoggedSeconds: 0,
-  adminAccount: { ...DEFAULT_ADMIN_ACCOUNT },
 };
