@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+.vscode/
+.DS_Store
+Thumbs.db
+npm-debug.log*
