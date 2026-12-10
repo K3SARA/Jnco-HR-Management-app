@@ -2,13 +2,18 @@ import { AuthSession, LoginMode, ServerState } from './types';
 
 const TOKEN_KEY = 'jnco_hr_token_v1';
 
+// The sign-in lives only in this browser tab (sessionStorage): opening the link
+// in a new tab or after closing the browser always starts at the login page.
+// Older versions kept it in localStorage; drop any leftover token.
+localStorage.removeItem(TOKEN_KEY);
+
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return sessionStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string | null) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+  if (token) sessionStorage.setItem(TOKEN_KEY, token);
+  else sessionStorage.removeItem(TOKEN_KEY);
 }
 
 export class ApiError extends Error {

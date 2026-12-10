@@ -9,7 +9,7 @@ const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('he
 if (!process.env.JWT_SECRET) {
   console.warn('[auth] JWT_SECRET not set — using a random secret; everyone is signed out on each restart.');
 }
-const TOKEN_TTL = process.env.TOKEN_TTL || '7d';
+const TOKEN_TTL = process.env.TOKEN_TTL || '12h';
 
 interface TokenPayload {
   role: 'admin' | 'staff';

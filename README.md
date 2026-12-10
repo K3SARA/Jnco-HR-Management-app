@@ -53,7 +53,7 @@ Production-style run: `npm run build && npm start` (serves everything on `PORT`,
 | `APP_TIMEZONE` | `Asia/Colombo` | Timezone for "today", check-in times and the late cutoff |
 | `LATE_AFTER` | `09:00` | Check-ins after this local time are marked Late |
 | `SEED_DEMO_DATA` | `true` | Load demo data on first start |
-| `TOKEN_TTL` | `7d` | How long a sign-in lasts |
+| `TOKEN_TTL` | `12h` | Longest a sign-in can last (the app also signs users out after 10 minutes of inactivity) |
 | `PGSSL` | auto | Force TLS for Postgres on (`true`) or off (`false`) |
 | `PORT` | `3001` | Set automatically by Railway |
 
@@ -62,5 +62,6 @@ Production-style run: `npm run build && npm start` (serves everything on `PORT`,
 - Passwords are hashed with bcrypt. They are never sent back to the browser, and HR cannot view them, only reset them.
 - Staff receive only their own records. Released payslips are visible to their owner only.
 - Changing or removing a staff member's login signs them out on every device.
+- Users are signed out after 10 minutes without activity. A sign-in lasts only for the browser tab: opening the link fresh always shows the login page.
 - After 10 failed sign-ins for the same username and IP, sign-in is blocked for 15 minutes.
 - **Reset to Demo Data** (Settings) permanently deletes all workspace data. It keeps only the HR admin login.

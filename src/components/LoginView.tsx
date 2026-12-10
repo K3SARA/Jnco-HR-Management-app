@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Eye, EyeOff, LogIn, ShieldCheck, UserRound } from 'lucide-react';
 import { LoginMode } from '../types';
+import { SantaWalker } from './SantaWalker';
 
 interface LoginViewProps {
   /** Resolves to an error message, or null on success. */
   onLogin: (mode: LoginMode, username: string, password: string) => Promise<string | null>;
+  /** Why the user is here, e.g. signed out after inactivity. */
+  notice?: string | null;
 }
 
-export function LoginView({ onLogin }: LoginViewProps) {
+export function LoginView({ onLogin, notice }: LoginViewProps) {
   const [mode, setMode] = useState<LoginMode>('staff');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -38,6 +41,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
     <div className="login-screen">
       <div className="login-card">
         <div className="login-brand">
+          <SantaWalker />
           <img src="/assets/logo.png" alt="J&co. Software Solutions" className="login-logo" />
           <span className="sidebar-portal-tag">
             <span className="sidebar-portal-dot" />
@@ -54,6 +58,12 @@ export function LoginView({ onLogin }: LoginViewProps) {
                 : 'HR administration portal'}
             </p>
           </div>
+
+          {notice && (
+            <div className="form-warning" role="status">
+              {notice}
+            </div>
+          )}
 
           <div className="segmented" role="tablist" aria-label="Login type">
             <button

@@ -15,6 +15,7 @@ import {
 } from './types';
 import { INITIAL_HR_STATE } from './data/seedData';
 import { api, ApiError, getToken, setToken, subscribeToChanges } from './api';
+import { clearActivity, getLastActivity, markActivity, useIdleTimeout } from './hooks/useIdleTimeout';
 import { LoginView } from './components/LoginView';
 import { StaffPortal } from './components/staff/StaffPortal';
 import { Sidebar } from './components/Sidebar';
@@ -44,11 +45,32 @@ const EMPTY_STATE: ServerState = {
 
 type EmployeeInput = Omit<Employee, 'id' | 'empCode'>;
 
+/** Sign out after this long without mouse/keyboard/touch activity. */
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const IDLE_MESSAGE = 'You were signed out after 10 minutes of inactivity. Please sign in again.';
+const LOGIN_PATH = '/login';
+
+/**
+ * Check this tab's saved sign-in once at startup. One that has been idle too
+ * long (e.g. the page is reloaded after the timeout) is discarded before loading.
+ */
+const STARTUP = (() => {
+  if (!getToken()) return { live: false, expired: false };
+  const last = getLastActivity();
+  if (last !== null && Date.now() - last >= IDLE_TIMEOUT_MS) {
+    setToken(null);
+    clearActivity();
+    return { live: false, expired: true };
+  }
+  return { live: true, expired: false };
+})();
+
 export function App() {
   const [state, setState] = useState<ServerState>(EMPTY_STATE);
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [booting, setBooting] = useState(() => Boolean(getToken()));
+  const [booting, setBooting] = useState(STARTUP.live);
   const [toast, setToast] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(STARTUP.expired ? IDLE_MESSAGE : null);
 
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [globalSearch, setGlobalSearch] = useState('');
@@ -77,12 +99,27 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  const signOut = useCallback(() => {
+  const signOut = useCallback((notice: string | null = null) => {
     setToken(null);
+    clearActivity();
     setSession(null);
     setState(EMPTY_STATE);
     setActiveTab('overview');
+    setLoginNotice(notice);
   }, []);
+
+  // Keep the address bar in step: signed-out visitors are always on /login.
+  useEffect(() => {
+    if (booting) return;
+    const path = window.location.pathname;
+    if (!session && path !== LOGIN_PATH) {
+      window.history.replaceState(null, '', LOGIN_PATH);
+    } else if (session && path === LOGIN_PATH) {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [session, booting]);
+
+  useIdleTimeout(session !== null, IDLE_TIMEOUT_MS, () => signOut(IDLE_MESSAGE));
 
   /* --------------------------- Loading & live sync -------------------------- */
 
@@ -98,8 +135,7 @@ export function App() {
       setState(next);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        signOut();
-        setToast('You have been signed out. Please sign in again.');
+        signOut('Your session has ended. Please sign in again.');
       } else if (err instanceof ApiError) {
         setToast(err.message);
       }
@@ -108,7 +144,7 @@ export function App() {
     }
   }, [signOut]);
 
-  // Restore a saved login on first load.
+  // Restore this tab's sign-in on reload (a new tab or visit has none, so it shows the login page).
   useEffect(() => {
     if (getToken()) void refresh();
   }, [refresh]);
@@ -129,7 +165,10 @@ export function App() {
         return null;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Something went wrong.';
-        if (err instanceof ApiError && err.status === 401) signOut();
+        if (err instanceof ApiError && err.status === 401) {
+          signOut('Your session has ended. Please sign in again.');
+          return message;
+        }
         setToast(message);
         await refresh();
         return message;
@@ -144,6 +183,8 @@ export function App() {
     try {
       const result = await api.login(mode, username, password);
       setToken(result.token);
+      markActivity();
+      setLoginNotice(null);
       setSession(result.session);
       setActiveTab('overview');
       await refresh();
@@ -261,7 +302,7 @@ export function App() {
   if (!session) {
     return (
       <>
-        <LoginView onLogin={handleLogin} />
+        <LoginView onLogin={handleLogin} notice={loginNotice} />
         {toastEl}
       </>
     );
@@ -293,7 +334,7 @@ export function App() {
           onUpdateTaskStatus={handleMoveTaskStatus}
           onCreateLeave={handleCreateLeave}
           onWithdrawLeave={handleWithdrawLeave}
-          onLogout={signOut}
+          onLogout={() => signOut()}
         />
         {toastEl}
       </>
@@ -328,7 +369,7 @@ export function App() {
           onOpenMobileMenu={() => setMobileOpen(true)}
           activeHr={activeHr}
           onNavigate={setActiveTab}
-          onLogout={signOut}
+          onLogout={() => signOut()}
         />
 
         <main className="page-content">

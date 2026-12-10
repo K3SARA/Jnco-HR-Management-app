@@ -1143,11 +1143,15 @@ a {
   background: var(--bg-surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
-  overflow: hidden;
+  /* visible so Santa can walk on top of the header */
+  overflow: visible;
+  margin-top: 70px;
 }
 
 .login-brand {
+  position: relative;
   background: linear-gradient(135deg, #07090f 0%, #0e2550 100%);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding: 22px 26px;
   display: flex;
   align-items: center;
@@ -1711,4 +1715,201 @@ a {
 .btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Christmas: Santa walking on the login header                         */
+/* ------------------------------------------------------------------ */
+.santa-track {
+  position: absolute;
+  top: 0;
+  left: 10px;
+  width: 64px;
+  height: 0;
+  z-index: 3;
+  animation: santa-walk 22s linear infinite;
+}
+
+/* Walk right, then back left (left is relative to the header width). */
+@keyframes santa-walk {
+  0% {
+    left: 10px;
+  }
+  50% {
+    left: calc(100% - 74px);
+  }
+  100% {
+    left: 10px;
+  }
+}
+
+/* Face right on the way out, left on the way back. */
+.santa-facing {
+  position: relative;
+  width: 64px;
+  height: 0;
+  transform-origin: 32px 0;
+  animation: santa-turn 22s step-end infinite;
+}
+
+@keyframes santa-turn {
+  0% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(-1);
+  }
+  100% {
+    transform: scaleX(-1);
+  }
+}
+
+.santa-track.sitting,
+.santa-track.sitting .santa-facing {
+  animation-play-state: paused;
+}
+
+.santa-btn {
+  position: absolute;
+  left: 0;
+  top: -68px; /* boots stand on the header's top edge */
+  width: 64px;
+  height: 70px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.35));
+}
+
+.santa-btn:focus-visible {
+  outline: 2px solid #9cbcf5;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* Sitting: seat on the edge, legs hanging over the front of the header. */
+.santa-track.sitting .santa-btn {
+  top: -52px;
+}
+
+.santa-svg {
+  display: block;
+  overflow: visible;
+}
+
+.santa-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: santa-step 0.55s ease-in-out infinite alternate;
+}
+
+.santa-leg.back {
+  animation-direction: alternate-reverse;
+}
+
+@keyframes santa-step {
+  from {
+    transform: rotate(24deg);
+  }
+  to {
+    transform: rotate(-24deg);
+  }
+}
+
+.santa-arm {
+  transform-box: fill-box;
+  transform-origin: 30% 0%;
+  animation: santa-step 0.55s ease-in-out infinite alternate-reverse;
+}
+
+.santa-upper {
+  animation: santa-bob 0.275s ease-in-out infinite alternate;
+}
+
+@keyframes santa-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.2px);
+  }
+}
+
+.santa-wave {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+  animation: santa-wave 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes santa-wave {
+  from {
+    transform: rotate(-14deg);
+  }
+  to {
+    transform: rotate(16deg);
+  }
+}
+
+.santa-bubble {
+  position: absolute;
+  bottom: 56px;
+  white-space: nowrap;
+  background: #ffffff;
+  color: #0b1b3a;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 13px;
+  border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  animation: santa-pop 0.28s cubic-bezier(0.2, 1.4, 0.5, 1) both;
+  pointer-events: none;
+}
+
+.santa-bubble.left {
+  left: 14px;
+}
+
+.santa-bubble.right {
+  right: 14px;
+}
+
+.santa-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  transform: rotate(45deg);
+}
+
+.santa-bubble.left::after {
+  left: 16px;
+}
+
+.santa-bubble.right::after {
+  right: 16px;
+}
+
+@keyframes santa-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .santa-track,
+  .santa-facing,
+  .santa-leg,
+  .santa-arm,
+  .santa-upper,
+  .santa-wave {
+    animation: none;
+  }
 }
