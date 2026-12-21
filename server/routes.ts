@@ -64,7 +64,8 @@ function oneOf<T extends string>(v: unknown, field: string, allowed: readonly T[
 
 function isoDate(v: unknown, field: string): string {
   const s = str(v, field, { max: 10 });
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(new Date(`${s}T00:00:00Z`).getTime())) {
+  const date = new Date(`${s}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== s) {
     throw bad(`${field} must be a date (YYYY-MM-DD).`);
   }
   return s;
@@ -73,7 +74,7 @@ function isoDate(v: unknown, field: string): string {
 /** Inclusive day count between two YYYY-MM-DD dates. */
 function daysBetween(start: string, end: string): number {
   const ms = new Date(`${end}T00:00:00Z`).getTime() - new Date(`${start}T00:00:00Z`).getTime();
-  return Math.max(1, Math.round(ms / 86_400_000) + 1);
+  return Math.round(ms / 86_400_000) + 1;
 }
 
 function formatWorkHours(totalSeconds: number): string {
@@ -84,6 +85,8 @@ function formatWorkHours(totalSeconds: number): string {
 
 /** Next sequential code like JN-012, based on the highest existing number. */
 async function nextCode(db: pg.PoolClient, table: string, column: string, prefix: string): Promise<string> {
+  // Serialize allocation and insertion within the caller's transaction.
+  await db.query(`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`);
   const { rows } = await db.query(
     `SELECT COALESCE(MAX(NULLIF(regexp_replace(${column}, '\\D', '', 'g'), '')::int), 0) AS max FROM ${table}`
   );
@@ -340,8 +343,26 @@ api.post('/leave/:id/decision', requireAdmin, h(async (req, res) => {
     const { rows } = await c.query('SELECT * FROM leave_requests WHERE id = $1 FOR UPDATE', [req.params.id]);
     const lv = rows[0];
     if (!lv) throw new HttpError(404, 'Leave request not found.');
+    if (lv.status !== 'Pending') throw new HttpError(409, 'Only pending requests can be reviewed.');
+    if (status === 'Approved') {
+      const employee = await c.query(
+        'SELECT annual_leave_total, annual_leave_used FROM employees WHERE id = $1 FOR UPDATE',
+        [lv.employee_id]
+      );
+      const balance = employee.rows[0];
+      if (!balance) throw new HttpError(404, 'Employee not found.');
+      const overlap = await c.query(
+        `SELECT 1 FROM leave_requests WHERE employee_id = $1 AND id <> $2 AND status = 'Approved'
+         AND start_date <= $4 AND end_date >= $3 LIMIT 1`,
+        [lv.employee_id, lv.id, lv.start_date, lv.end_date]
+      );
+      if (overlap.rowCount) throw new HttpError(409, 'This request overlaps approved leave.');
+      if (lv.type !== 'Remote Work' && balance.annual_leave_used + lv.days > balance.annual_leave_total) {
+        throw new HttpError(409, 'This request exceeds the remaining annual leave balance.');
+      }
+    }
     await c.query('UPDATE leave_requests SET status = $2 WHERE id = $1', [lv.id, status]);
-    if (lv.status === 'Pending' && status === 'Approved' && lv.type !== 'Remote Work') {
+    if (status === 'Approved' && lv.type !== 'Remote Work') {
       await c.query('UPDATE employees SET annual_leave_used = annual_leave_used + $2 WHERE id = $1', [
         lv.employee_id,
         lv.days,

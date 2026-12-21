@@ -213,7 +213,7 @@ export function App() {
 
   const handleDeleteEmployee = (id: string) => {
     const emp = state.employees.find((e) => e.id === id);
-    if (!window.confirm(`Delete ${emp?.name ?? 'this employee'}? Their attendance, leave and payroll records are deleted too.`)) {
+    if (!window.confirm(`Delete ${emp?.name ?? 'this employee'}? Their attendance, leave and payroll records will be deleted and their tasks will become unassigned.`)) {
       return;
     }
     void run(() => api.del(`/employees/${id}`));
