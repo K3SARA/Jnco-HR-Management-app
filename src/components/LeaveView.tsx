@@ -23,6 +23,7 @@ export function LeaveView({
   const [startDate, setStartDate] = useState('2026-12-16');
   const [endDate, setEndDate] = useState('2026-12-17');
   const [reason, setReason] = useState('');
+  const [dateError, setDateError] = useState('');
 
   const employeeById = new Map(employees.map((e) => [e.id, e]));
   const filtered = leaveRequests.filter((l) => statusFilter === 'ALL' || l.status === statusFilter);
@@ -38,6 +39,10 @@ export function LeaveView({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!employeeId || !reason.trim()) return;
+    if (!computedDays) {
+      setDateError('Enter valid dates with the end date on or after the start date.');
+      return;
+    }
     onCreateLeave({
       employeeId,
       type: leaveType,
@@ -47,6 +52,7 @@ export function LeaveView({
       reason: reason.trim(),
     });
     setReason('');
+    setDateError('');
     setModalOpen(false);
   };
 
@@ -237,7 +243,7 @@ export function LeaveView({
                       type="date"
                       className="input-control"
                       value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
+                      onChange={(e) => { setStartDate(e.target.value); setDateError(''); }}
                       required
                     />
                   </div>
@@ -248,12 +254,15 @@ export function LeaveView({
                       className="input-control"
                       value={endDate}
                       min={startDate}
-                      onChange={(e) => setEndDate(e.target.value)}
+                      onChange={(e) => { setEndDate(e.target.value); setDateError(''); }}
                       required
                     />
                   </div>
                 </div>
 
+                {(!computedDays && startDate && endDate || dateError) && (
+                  <div role="alert">{dateError || 'End date must be on or after the start date.'}</div>
+                )}
                 <div className="badge badge-navy" style={{ width: 'fit-content' }}>
                   Calculated Duration: {computedDays} day{computedDays > 1 ? 's' : ''}
                 </div>

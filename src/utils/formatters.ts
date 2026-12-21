@@ -30,12 +30,14 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 export function calculateDaysBetween(start: string, end: string): number {
-  if (!start || !end) return 1;
-  const s = new Date(start);
-  const e = new Date(end);
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 1;
-  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-  return Math.max(1, diff);
+  const parse = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN;
+    const date = new Date(`${value}T00:00:00Z`);
+    return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value
+      ? NaN : date.getTime();
+  };
+  const diff = (parse(end) - parse(start)) / 86_400_000;
+  return Number.isFinite(diff) && diff >= 0 ? diff + 1 : 0;
 }
 
 /** Local calendar date as YYYY-MM-DD (not UTC). */
